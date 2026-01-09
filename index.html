@@ -1,0 +1,1192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Funding Rate Arbitrage Monitor | Hyperliquid vs Variational Omni</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.5/babel.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #0F1419;
+            color: #E2E8F0;
+            min-height: 100vh;
+        }
+        input[type="range"] {
+            -webkit-appearance: none;
+            height: 6px;
+            background: #2D3748;
+            border-radius: 3px;
+        }
+        input[type="range"]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 16px;
+            height: 16px;
+            background: #00D4AA;
+            border-radius: 50%;
+            cursor: pointer;
+        }
+        input[type="text"]:focus, input[type="number"]:focus, select:focus {
+            outline: none;
+            border-color: #00D4AA;
+        }
+        table { width: 100%; border-collapse: collapse; }
+        th, td { text-align: left; }
+        a { color: inherit; }
+        .error-box {
+            background: rgba(239, 68, 68, 0.1);
+            border: 1px solid #EF4444;
+            border-radius: 8px;
+            padding: 16px;
+            margin-bottom: 24px;
+        }
+        .success-box {
+            background: rgba(16, 185, 129, 0.1);
+            border: 1px solid #10B981;
+            border-radius: 8px;
+            padding: 16px;
+            margin-bottom: 24px;
+        }
+        @keyframes pulse {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.5; }
+        }
+        .loading-pulse {
+            animation: pulse 1.5s ease-in-out infinite;
+        }
+        .tab-button {
+            padding: 12px 24px;
+            background: transparent;
+            border: none;
+            color: #94A3B8;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            border-bottom: 2px solid transparent;
+            transition: all 0.2s;
+        }
+        .tab-button:hover {
+            color: #E2E8F0;
+        }
+        .tab-button.active {
+            color: #00D4AA;
+            border-bottom-color: #00D4AA;
+        }
+        .input-field {
+            padding: 10px 12px;
+            background: #0F1419;
+            border: 1px solid #2D3748;
+            border-radius: 6px;
+            color: #E2E8F0;
+            font-size: 14px;
+            width: 100%;
+        }
+        .btn {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 8px;
+            font-weight: 600;
+            font-size: 14px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .btn-primary {
+            background: #00D4AA;
+            color: #000;
+        }
+        .btn-primary:hover {
+            background: #00B894;
+        }
+        .btn-danger {
+            background: #EF4444;
+            color: #fff;
+        }
+        .btn-danger:hover {
+            background: #DC2626;
+        }
+        .btn-secondary {
+            background: #2D3748;
+            color: #E2E8F0;
+        }
+        .btn-secondary:hover {
+            background: #4A5568;
+        }
+    </style>
+</head>
+<body>
+    <div id="root">
+        <div style="display: flex; justify-content: center; align-items: center; height: 100vh; flex-direction: column;">
+            <div class="loading-pulse" style="font-size: 24px; margin-bottom: 16px;">📊 Loading Dashboard...</div>
+            <div style="color: #94A3B8;">Fetching funding rates from exchanges</div>
+        </div>
+    </div>
+    
+    <script type="text/babel">
+        const { useState, useEffect, useCallback, useMemo } = React;
+
+        // CORS Proxy
+        const CORS_PROXY = 'https://corsproxy.io/?';
+        
+        // API endpoints
+        const HYPERLIQUID_API = 'https://api.hyperliquid.xyz/info';
+        const VARIATIONAL_API = 'https://omni-client-api.prod.ap-northeast-1.variational.io/metadata/stats';
+
+        // LocalStorage key
+        const STORAGE_KEY = 'funding_arb_positions';
+
+        const COLORS = {
+            hyperliquid: '#00D4AA',
+            variational: '#7B61FF',
+            positive: '#10B981',
+            negative: '#EF4444',
+            background: '#0F1419',
+            card: '#1A1F2E',
+            border: '#2D3748',
+            text: '#E2E8F0',
+            textMuted: '#94A3B8',
+        };
+
+        const formatPercent = (num, decimals = 2) => {
+            if (num === undefined || num === null || isNaN(num)) return '-';
+            const sign = num >= 0 ? '+' : '';
+            return `${sign}${num.toFixed(decimals)}%`;
+        };
+
+        const formatNumber = (num) => {
+            if (num === undefined || num === null || isNaN(num)) return '-';
+            if (Math.abs(num) >= 1e9) return `${(num / 1e9).toFixed(2)}B`;
+            if (Math.abs(num) >= 1e6) return `${(num / 1e6).toFixed(2)}M`;
+            if (Math.abs(num) >= 1e3) return `${(num / 1e3).toFixed(2)}K`;
+            return num.toFixed(2);
+        };
+
+        const formatCurrency = (num) => {
+            if (num === undefined || num === null || isNaN(num)) return '-';
+            const sign = num >= 0 ? '+' : '';
+            return `${sign}$${Math.abs(num).toFixed(2)}`;
+        };
+
+        // Fetch Hyperliquid funding rates
+        async function fetchHyperliquidRates() {
+            const response = await fetch(CORS_PROXY + encodeURIComponent(HYPERLIQUID_API), {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ type: 'metaAndAssetCtxs' })
+            });
+            
+            if (!response.ok) throw new Error(`Hyperliquid API error: ${response.status}`);
+            
+            const data = await response.json();
+            const universe = data[0].universe;
+            const assetCtxs = data[1];
+            
+            const rates = {};
+            universe.forEach((asset, i) => {
+                if (i < assetCtxs.length && assetCtxs[i]) {
+                    const ctx = assetCtxs[i];
+                    const markPrice = parseFloat(ctx.markPx || 0);
+                    const fundingDecimal = parseFloat(ctx.funding || 0);
+                    const hourlyPercentage = fundingDecimal * 100;
+                    const annualizedRate = hourlyPercentage * 8760;
+                    
+                    rates[asset.name.toUpperCase()] = {
+                        symbol: asset.name,
+                        hourlyRate: fundingDecimal,
+                        hourlyPercentage,
+                        annualizedRate,
+                        markPrice,
+                        openInterest: parseFloat(ctx.openInterest || 0) * markPrice,
+                        rawFunding: fundingDecimal
+                    };
+                }
+            });
+            
+            return rates;
+        }
+
+        // Fetch Variational funding rates
+        async function fetchVariationalRates() {
+            const response = await fetch(CORS_PROXY + encodeURIComponent(VARIATIONAL_API));
+            
+            if (!response.ok) throw new Error(`Variational API error: ${response.status}`);
+            
+            const data = await response.json();
+            const rates = {};
+            
+            (data.listings || []).forEach(listing => {
+                const symbol = (listing.ticker || '').toUpperCase();
+                if (!symbol) return;
+                
+                const rawRate = parseFloat(listing.funding_rate || 0);
+                const intervalSeconds = parseInt(listing.funding_interval_s || 28800);
+                const intervalHours = intervalSeconds / 3600;
+                
+                // The API returns the ANNUALIZED rate as a decimal
+                // e.g., 0.1095 = 10.95% APR
+                // To get interval rate: annualized / (hours_per_year / intervalHours)
+                // Or: annualized * intervalHours / 8760 * 100 (to get %)
+                const annualizedRate = rawRate * 100; // Convert to percentage
+                const intervalsPerYear = 8760 / intervalHours;
+                const intervalPercentage = annualizedRate / intervalsPerYear;
+                const hourlyPercentage = intervalPercentage / intervalHours;
+                const hourlyRateDecimal = hourlyPercentage / 100;
+                
+                const longOI = parseFloat(listing.open_interest?.long_open_interest || 0);
+                const shortOI = parseFloat(listing.open_interest?.short_open_interest || 0);
+                
+                // Debug logging
+                if (symbol === 'KAS' || symbol === 'BTC' || symbol === 'IP' || intervalHours === 1) {
+                    console.log(symbol, 'DEBUG - raw:', rawRate, '| APR:', annualizedRate.toFixed(2) + '%', '| interval:', intervalHours + 'h', '| intervalPct:', intervalPercentage.toFixed(4) + '%');
+                }
+                
+                rates[symbol] = {
+                    symbol,
+                    hourlyRate: hourlyRateDecimal,
+                    hourlyPercentage,
+                    annualizedRate,
+                    markPrice: parseFloat(listing.mark_price || 0),
+                    openInterest: longOI + shortOI,
+                    fundingIntervalHours: intervalHours,
+                    rawRate,
+                    intervalPercentage
+                };
+            });
+            
+            return rates;
+        }
+
+        // Find arbitrage opportunities
+        function findOpportunities(hlRates, varRates, minThreshold) {
+            const opportunities = [];
+            
+            for (const symbol in hlRates) {
+                if (varRates[symbol]) {
+                    const hl = hlRates[symbol];
+                    const vr = varRates[symbol];
+                    
+                    const hlHourly = hl.hourlyPercentage || 0;
+                    const vrHourly = vr.hourlyPercentage || 0;
+                    
+                    const diffHourlyPct = hlHourly - vrHourly;
+                    const diffAnnualized = Math.abs(diffHourlyPct * 8760);
+                    
+                    if (diffAnnualized >= minThreshold) {
+                        opportunities.push({
+                            symbol,
+                            hlRate: hl.annualizedRate,
+                            hlIntervalRate: hlHourly,
+                            varRate: vr.annualizedRate,
+                            varIntervalRate: vr.intervalPercentage,
+                            varInterval: vr.fundingIntervalHours || 8,
+                            diffHourlyPct,
+                            diffAnnualized,
+                            direction: diffHourlyPct > 0 ? 'SHORT_HL_LONG_VAR' : 'SHORT_VAR_LONG_HL',
+                            dailyPnl: Math.abs(diffHourlyPct) / 100 * 24 * 1000,
+                            hlPrice: hl.markPrice,
+                            varPrice: vr.markPrice,
+                            minOI: Math.min(hl.openInterest || 0, vr.openInterest || 0)
+                        });
+                    }
+                }
+            }
+            
+            return opportunities.sort((a, b) => b.diffAnnualized - a.diffAnnualized);
+        }
+
+        // Stats Card Component
+        function StatsCard({ title, value, subtitle, color }) {
+            return (
+                <div style={{
+                    background: COLORS.card,
+                    borderRadius: '12px',
+                    padding: '20px',
+                    border: `1px solid ${COLORS.border}`,
+                }}>
+                    <p style={{ color: COLORS.textMuted, fontSize: '14px', marginBottom: '8px' }}>{title}</p>
+                    <p style={{ color: color || COLORS.text, fontSize: '28px', fontWeight: '600', margin: 0 }}>{value}</p>
+                    {subtitle && <p style={{ color: COLORS.textMuted, fontSize: '12px', marginTop: '4px' }}>{subtitle}</p>}
+                </div>
+            );
+        }
+
+        // Portfolio Position Component
+        function PortfolioPosition({ position, rates, onDelete, onUpdate }) {
+            const [showRateOverride, setShowRateOverride] = useState(false);
+            const [hlOverrideInput, setHlOverrideInput] = useState('');
+            const [varOverrideInput, setVarOverrideInput] = useState('');
+            
+            const hlRate = rates.hl?.[position.symbol];
+            const varRate = rates.var?.[position.symbol];
+            
+            // Use override rates if set, otherwise use API rates
+            // Override rates are stored as APR percentage (e.g., 10.5 for 10.5%)
+            const hlAnnualizedPct = position.hlRateOverride !== undefined 
+                ? position.hlRateOverride 
+                : (hlRate?.annualizedRate || 0);
+            const varAnnualizedPct = position.varRateOverride !== undefined 
+                ? position.varRateOverride 
+                : (varRate?.annualizedRate || 0);
+            
+            // Convert to hourly percentage for calculations
+            const hlHourlyPct = hlAnnualizedPct / 8760;
+            const varHourlyPct = varAnnualizedPct / 8760;
+            
+            // HL side: Short receives positive funding, Long pays positive funding
+            // VAR side: Short receives positive funding, Long pays positive funding
+            const hlFundingPerHour = position.hlSide === 'SHORT' 
+                ? hlHourlyPct * position.size / 100 
+                : -hlHourlyPct * position.size / 100;
+            
+            const varFundingPerHour = position.varSide === 'SHORT'
+                ? varHourlyPct * position.size / 100
+                : -varHourlyPct * position.size / 100;
+            
+            const netFundingPerHour = hlFundingPerHour + varFundingPerHour;
+            const netFundingPerDay = netFundingPerHour * 24;
+            const netFundingAnnualized = netFundingPerDay * 365;
+            
+            // Calculate funding earned since position opened
+            const hoursOpen = (Date.now() - position.openedAt) / (1000 * 60 * 60);
+            const estimatedFundingEarned = netFundingPerHour * hoursOpen;
+            
+            // Total estimated funding (manual entries + estimated)
+            const totalFunding = (position.fundingCollected || 0) + estimatedFundingEarned;
+            
+            const hlIsOverridden = position.hlRateOverride !== undefined;
+            const varIsOverridden = position.varRateOverride !== undefined;
+            
+            const handleSetOverride = (exchange) => {
+                const value = exchange === 'hl' ? hlOverrideInput : varOverrideInput;
+                if (value === '' || isNaN(parseFloat(value))) return;
+                
+                const key = exchange === 'hl' ? 'hlRateOverride' : 'varRateOverride';
+                onUpdate(position.id, { [key]: parseFloat(value) });
+                
+                if (exchange === 'hl') setHlOverrideInput('');
+                else setVarOverrideInput('');
+            };
+            
+            const handleClearOverride = (exchange) => {
+                const key = exchange === 'hl' ? 'hlRateOverride' : 'varRateOverride';
+                onUpdate(position.id, { [key]: undefined });
+            };
+            
+            return (
+                <div style={{
+                    background: COLORS.card,
+                    borderRadius: '12px',
+                    padding: '20px',
+                    border: `1px solid ${COLORS.border}`,
+                    marginBottom: '16px'
+                }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '16px' }}>
+                        <div>
+                            <h3 style={{ margin: 0, fontSize: '20px', fontWeight: '700' }}>
+                                {position.symbol}
+                            </h3>
+                            <p style={{ color: COLORS.textMuted, fontSize: '13px', marginTop: '4px' }}>
+                                Opened {new Date(position.openedAt).toLocaleDateString()} • {hoursOpen.toFixed(1)} hours ago
+                            </p>
+                        </div>
+                        <div style={{ display: 'flex', gap: '8px' }}>
+                            <button 
+                                className="btn btn-secondary"
+                                style={{ padding: '6px 12px', fontSize: '12px' }}
+                                onClick={() => setShowRateOverride(!showRateOverride)}
+                            >
+                                ⚙️ {showRateOverride ? 'Hide' : 'Edit Rates'}
+                            </button>
+                            <button 
+                                className="btn btn-danger"
+                                style={{ padding: '6px 12px', fontSize: '12px' }}
+                                onClick={() => onDelete(position.id)}
+                            >
+                                ✕ Close
+                            </button>
+                        </div>
+                    </div>
+                    
+                    {/* Rate Override Panel */}
+                    {showRateOverride && (
+                        <div style={{ 
+                            background: COLORS.background, 
+                            padding: '16px', 
+                            borderRadius: '8px', 
+                            marginBottom: '16px',
+                            border: `1px solid ${COLORS.border}`
+                        }}>
+                            <p style={{ color: COLORS.textMuted, fontSize: '12px', marginBottom: '12px' }}>
+                                Override funding rates (enter annualized % e.g., 10.5 for 10.5% APR)
+                            </p>
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+                                {/* HL Override */}
+                                <div>
+                                    <label style={{ display: 'block', color: COLORS.hyperliquid, fontSize: '11px', marginBottom: '6px' }}>
+                                        Hyperliquid APR % {hlIsOverridden && <span style={{ color: COLORS.positive }}>✓ Override active</span>}
+                                    </label>
+                                    <div style={{ display: 'flex', gap: '8px' }}>
+                                        <input
+                                            type="number"
+                                            step="0.01"
+                                            className="input-field"
+                                            style={{ flex: 1 }}
+                                            placeholder={hlIsOverridden ? position.hlRateOverride.toString() : (hlRate?.annualizedRate?.toFixed(2) || 'API rate')}
+                                            value={hlOverrideInput}
+                                            onChange={(e) => setHlOverrideInput(e.target.value)}
+                                            onKeyDown={(e) => e.key === 'Enter' && handleSetOverride('hl')}
+                                        />
+                                        <button 
+                                            className="btn btn-primary" 
+                                            style={{ padding: '8px 12px', fontSize: '12px' }}
+                                            onClick={() => handleSetOverride('hl')}
+                                        >
+                                            Set
+                                        </button>
+                                        {hlIsOverridden && (
+                                            <button 
+                                                className="btn btn-secondary" 
+                                                style={{ padding: '8px 12px', fontSize: '12px' }}
+                                                onClick={() => handleClearOverride('hl')}
+                                            >
+                                                Reset
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                                {/* VAR Override */}
+                                <div>
+                                    <label style={{ display: 'block', color: COLORS.variational, fontSize: '11px', marginBottom: '6px' }}>
+                                        Variational APR % {varIsOverridden && <span style={{ color: COLORS.positive }}>✓ Override active</span>}
+                                    </label>
+                                    <div style={{ display: 'flex', gap: '8px' }}>
+                                        <input
+                                            type="number"
+                                            step="0.01"
+                                            className="input-field"
+                                            style={{ flex: 1 }}
+                                            placeholder={varIsOverridden ? position.varRateOverride.toString() : (varRate?.annualizedRate?.toFixed(2) || 'API rate')}
+                                            value={varOverrideInput}
+                                            onChange={(e) => setVarOverrideInput(e.target.value)}
+                                            onKeyDown={(e) => e.key === 'Enter' && handleSetOverride('var')}
+                                        />
+                                        <button 
+                                            className="btn btn-primary" 
+                                            style={{ padding: '8px 12px', fontSize: '12px' }}
+                                            onClick={() => handleSetOverride('var')}
+                                        >
+                                            Set
+                                        </button>
+                                        {varIsOverridden && (
+                                            <button 
+                                                className="btn btn-secondary" 
+                                                style={{ padding: '8px 12px', fontSize: '12px' }}
+                                                onClick={() => handleClearOverride('var')}
+                                            >
+                                                Reset
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                    
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '16px', marginBottom: '16px' }}>
+                        <div style={{ background: COLORS.background, padding: '12px', borderRadius: '8px' }}>
+                            <p style={{ color: COLORS.textMuted, fontSize: '11px', marginBottom: '4px' }}>Position Size</p>
+                            <p style={{ color: COLORS.text, fontSize: '16px', fontWeight: '600' }}>${formatNumber(position.size)}</p>
+                        </div>
+                        <div style={{ background: COLORS.background, padding: '12px', borderRadius: '8px', border: hlIsOverridden ? `1px solid ${COLORS.hyperliquid}` : 'none' }}>
+                            <p style={{ color: COLORS.hyperliquid, fontSize: '11px', marginBottom: '4px' }}>
+                                Hyperliquid {hlIsOverridden && '(override)'}
+                            </p>
+                            <p style={{ color: COLORS.hyperliquid, fontSize: '16px', fontWeight: '600' }}>
+                                {position.hlSide} @ {formatPercent(hlAnnualizedPct)}
+                            </p>
+                        </div>
+                        <div style={{ background: COLORS.background, padding: '12px', borderRadius: '8px', border: varIsOverridden ? `1px solid ${COLORS.variational}` : 'none' }}>
+                            <p style={{ color: COLORS.variational, fontSize: '11px', marginBottom: '4px' }}>
+                                Variational {varIsOverridden && '(override)'}
+                            </p>
+                            <p style={{ color: COLORS.variational, fontSize: '16px', fontWeight: '600' }}>
+                                {position.varSide} @ {formatPercent(varAnnualizedPct)}
+                            </p>
+                        </div>
+                        <div style={{ background: COLORS.background, padding: '12px', borderRadius: '8px' }}>
+                            <p style={{ color: COLORS.textMuted, fontSize: '11px', marginBottom: '4px' }}>Net Funding/Day</p>
+                            <p style={{ color: netFundingPerDay >= 0 ? COLORS.positive : COLORS.negative, fontSize: '16px', fontWeight: '600' }}>
+                                {formatCurrency(netFundingPerDay)}
+                            </p>
+                        </div>
+                    </div>
+                    
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px' }}>
+                        <div style={{ background: netFundingAnnualized >= 0 ? 'rgba(16, 185, 129, 0.1)' : 'rgba(239, 68, 68, 0.1)', padding: '16px', borderRadius: '8px' }}>
+                            <p style={{ color: COLORS.textMuted, fontSize: '12px', marginBottom: '4px' }}>Annualized Net Yield</p>
+                            <p style={{ color: netFundingAnnualized >= 0 ? COLORS.positive : COLORS.negative, fontSize: '24px', fontWeight: '700' }}>
+                                {formatPercent(netFundingAnnualized / position.size * 100)}
+                            </p>
+                            <p style={{ color: COLORS.textMuted, fontSize: '11px' }}>{formatCurrency(netFundingAnnualized)}/year</p>
+                        </div>
+                        <div style={{ background: 'rgba(123, 97, 255, 0.1)', padding: '16px', borderRadius: '8px' }}>
+                            <p style={{ color: COLORS.textMuted, fontSize: '12px', marginBottom: '4px' }}>Total Funding Earned</p>
+                            <p style={{ color: totalFunding >= 0 ? COLORS.positive : COLORS.negative, fontSize: '24px', fontWeight: '700' }}>
+                                {formatCurrency(totalFunding)}
+                            </p>
+                            <p style={{ color: COLORS.textMuted, fontSize: '11px' }}>
+                                Manual: ${(position.fundingCollected || 0).toFixed(2)} • Est: ${estimatedFundingEarned.toFixed(2)}
+                            </p>
+                        </div>
+                    </div>
+                    
+                    {/* Update funding collected */}
+                    <div style={{ marginTop: '16px', display: 'flex', gap: '12px', alignItems: 'center' }}>
+                        <input
+                            type="number"
+                            placeholder="Add funding received..."
+                            className="input-field"
+                            style={{ flex: 1 }}
+                            onKeyDown={(e) => {
+                                if (e.key === 'Enter' && e.target.value) {
+                                    onUpdate(position.id, { 
+                                        fundingCollected: (position.fundingCollected || 0) + parseFloat(e.target.value) 
+                                    });
+                                    e.target.value = '';
+                                }
+                            }}
+                        />
+                        <span style={{ color: COLORS.textMuted, fontSize: '12px' }}>Press Enter to add</span>
+                    </div>
+                </div>
+            );
+        }
+
+        // Add Position Form Component
+        function AddPositionForm({ onAdd, opportunities }) {
+            const [symbol, setSymbol] = useState('');
+            const [size, setSize] = useState('');
+            const [direction, setDirection] = useState('SHORT_HL_LONG_VAR');
+            
+            const handleSubmit = (e) => {
+                e.preventDefault();
+                if (!symbol || !size) return;
+                
+                const newPosition = {
+                    id: Date.now(),
+                    symbol: symbol.toUpperCase(),
+                    size: parseFloat(size),
+                    hlSide: direction === 'SHORT_HL_LONG_VAR' ? 'SHORT' : 'LONG',
+                    varSide: direction === 'SHORT_HL_LONG_VAR' ? 'LONG' : 'SHORT',
+                    openedAt: Date.now(),
+                    fundingCollected: 0
+                };
+                
+                onAdd(newPosition);
+                setSymbol('');
+                setSize('');
+            };
+            
+            return (
+                <form onSubmit={handleSubmit} style={{
+                    background: COLORS.card,
+                    borderRadius: '12px',
+                    padding: '20px',
+                    border: `1px solid ${COLORS.border}`,
+                    marginBottom: '24px'
+                }}>
+                    <h3 style={{ margin: '0 0 16px 0', fontSize: '16px', fontWeight: '600' }}>
+                        ➕ Add New Arbitrage Position
+                    </h3>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px' }}>
+                        <div>
+                            <label style={{ display: 'block', color: COLORS.textMuted, fontSize: '12px', marginBottom: '6px' }}>
+                                Symbol
+                            </label>
+                            <input
+                                type="text"
+                                className="input-field"
+                                placeholder="BTC, ETH, SOL..."
+                                value={symbol}
+                                onChange={(e) => setSymbol(e.target.value)}
+                                list="symbols"
+                            />
+                            <datalist id="symbols">
+                                {opportunities.map(o => <option key={o.symbol} value={o.symbol} />)}
+                            </datalist>
+                        </div>
+                        <div>
+                            <label style={{ display: 'block', color: COLORS.textMuted, fontSize: '12px', marginBottom: '6px' }}>
+                                Position Size (USD)
+                            </label>
+                            <input
+                                type="number"
+                                className="input-field"
+                                placeholder="1000"
+                                value={size}
+                                onChange={(e) => setSize(e.target.value)}
+                            />
+                        </div>
+                        <div>
+                            <label style={{ display: 'block', color: COLORS.textMuted, fontSize: '12px', marginBottom: '6px' }}>
+                                Direction
+                            </label>
+                            <select 
+                                className="input-field"
+                                value={direction}
+                                onChange={(e) => setDirection(e.target.value)}
+                            >
+                                <option value="SHORT_HL_LONG_VAR">Short HL → Long VAR</option>
+                                <option value="SHORT_VAR_LONG_HL">Short VAR → Long HL</option>
+                            </select>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+                            <button type="submit" className="btn btn-primary" style={{ width: '100%' }}>
+                                Add Position
+                            </button>
+                        </div>
+                    </div>
+                </form>
+            );
+        }
+
+        // Opportunities Tab Component
+        function OpportunitiesTab({ opportunities, loading, error, threshold, setThreshold, searchTerm, setSearchTerm, stats, fetchData, hlCount, varCount, commonCount, lastUpdate }) {
+            const filteredOpportunities = useMemo(() => {
+                return opportunities.filter(opp => 
+                    opp.symbol.toLowerCase().includes(searchTerm.toLowerCase())
+                );
+            }, [opportunities, searchTerm]);
+
+            return (
+                <div>
+                    {/* Error Message */}
+                    {error && (
+                        <div className="error-box">
+                            <strong>⚠️ Error fetching data:</strong> {error}
+                        </div>
+                    )}
+
+                    {/* Success Message */}
+                    {!error && !loading && opportunities.length > 0 && (
+                        <div className="success-box">
+                            <strong>✅ Live data loaded!</strong> Found {opportunities.length} arbitrage opportunities above {threshold}% APR across {commonCount} common trading pairs.
+                        </div>
+                    )}
+
+                    {/* Stats Grid */}
+                    <div style={{ 
+                        display: 'grid', 
+                        gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                        gap: '16px',
+                        marginBottom: '24px'
+                    }}>
+                        <StatsCard 
+                            title="Opportunities" 
+                            value={stats.count}
+                            subtitle={`Above ${threshold}% APR`}
+                            color={stats.count > 0 ? COLORS.positive : COLORS.textMuted}
+                        />
+                        <StatsCard 
+                            title="Max Difference" 
+                            value={formatPercent(stats.maxDiff)}
+                            subtitle="Annualized rate"
+                            color={stats.maxDiff > 50 ? COLORS.positive : COLORS.text}
+                        />
+                        <StatsCard 
+                            title="Avg Difference" 
+                            value={formatPercent(stats.avgDiff)}
+                            subtitle="Across opportunities"
+                        />
+                        <StatsCard 
+                            title="Daily PnL Potential" 
+                            value={`$${stats.totalPnl.toFixed(2)}`}
+                            subtitle="Per $1K each position"
+                            color={COLORS.positive}
+                        />
+                    </div>
+
+                    {/* Controls */}
+                    <div style={{ 
+                        display: 'flex', 
+                        gap: '16px', 
+                        marginBottom: '24px',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        background: COLORS.card,
+                        padding: '16px',
+                        borderRadius: '12px',
+                        border: `1px solid ${COLORS.border}`
+                    }}>
+                        <div style={{ flex: 1, minWidth: '250px' }}>
+                            <input
+                                type="text"
+                                placeholder="🔍 Search by symbol (BTC, ETH, SOL, WIF...)"
+                                value={searchTerm}
+                                onChange={(e) => setSearchTerm(e.target.value)}
+                                className="input-field"
+                            />
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                            <span style={{ color: COLORS.textMuted, fontSize: '14px', whiteSpace: 'nowrap' }}>
+                                Min APR Threshold:
+                            </span>
+                            <input
+                                type="range"
+                                min="0"
+                                max="100"
+                                value={threshold}
+                                onChange={(e) => setThreshold(Number(e.target.value))}
+                                style={{ width: '150px' }}
+                            />
+                            <span style={{ 
+                                color: COLORS.hyperliquid, 
+                                fontWeight: '700',
+                                fontSize: '18px',
+                                minWidth: '60px'
+                            }}>
+                                {threshold}%
+                            </span>
+                        </div>
+                    </div>
+
+                    {/* Opportunities Table */}
+                    <div style={{ 
+                        background: COLORS.card, 
+                        borderRadius: '12px', 
+                        border: `1px solid ${COLORS.border}`,
+                        overflow: 'hidden'
+                    }}>
+                        <div style={{ padding: '20px 24px', borderBottom: `1px solid ${COLORS.border}` }}>
+                            <h2 style={{ margin: 0, fontSize: '18px', fontWeight: '600' }}>
+                                💰 Arbitrage Opportunities
+                            </h2>
+                            <p style={{ margin: '4px 0 0 0', color: COLORS.textMuted, fontSize: '14px' }}>
+                                Short the exchange with higher rate (receive funding) → Long the exchange with lower rate (pay less)
+                            </p>
+                        </div>
+                        
+                        <div style={{ overflowX: 'auto' }}>
+                            <table>
+                                <thead>
+                                    <tr style={{ background: COLORS.background }}>
+                                        <th style={{ padding: '14px 12px', color: COLORS.textMuted, fontWeight: '600', fontSize: '11px', textTransform: 'uppercase' }}>#</th>
+                                        <th style={{ padding: '14px 12px', color: COLORS.textMuted, fontWeight: '600', fontSize: '11px', textTransform: 'uppercase' }}>Symbol</th>
+                                        <th style={{ padding: '14px 12px', textAlign: 'right', color: COLORS.hyperliquid, fontWeight: '600', fontSize: '11px', textTransform: 'uppercase' }}>Hyperliquid</th>
+                                        <th style={{ padding: '14px 12px', textAlign: 'right', color: COLORS.variational, fontWeight: '600', fontSize: '11px', textTransform: 'uppercase' }}>Variational</th>
+                                        <th style={{ padding: '14px 12px', textAlign: 'right', color: COLORS.textMuted, fontWeight: '600', fontSize: '11px', textTransform: 'uppercase' }}>Spread (APR)</th>
+                                        <th style={{ padding: '14px 12px', textAlign: 'center', color: COLORS.textMuted, fontWeight: '600', fontSize: '11px', textTransform: 'uppercase' }}>Strategy</th>
+                                        <th style={{ padding: '14px 12px', textAlign: 'right', color: COLORS.textMuted, fontWeight: '600', fontSize: '11px', textTransform: 'uppercase' }}>Daily/$1K</th>
+                                        <th style={{ padding: '14px 12px', textAlign: 'right', color: COLORS.textMuted, fontWeight: '600', fontSize: '11px', textTransform: 'uppercase' }}>Liquidity</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {loading ? (
+                                        <tr>
+                                            <td colSpan={8} style={{ padding: '60px', textAlign: 'center', color: COLORS.textMuted }}>
+                                                <div className="loading-pulse" style={{ fontSize: '18px' }}>⏳ Fetching live funding rates...</div>
+                                            </td>
+                                        </tr>
+                                    ) : filteredOpportunities.length === 0 ? (
+                                        <tr>
+                                            <td colSpan={8} style={{ padding: '60px', textAlign: 'center', color: COLORS.textMuted }}>
+                                                {error ? `❌ ${error}` : searchTerm ? `No results for "${searchTerm}"` : `No opportunities above ${threshold}% APR threshold.`}
+                                            </td>
+                                        </tr>
+                                    ) : (
+                                        filteredOpportunities.map((opp, index) => {
+                                            const isHlHigher = opp.diffHourlyPct > 0;
+                                            const isTopOpp = opp.diffAnnualized > 50;
+                                            return (
+                                                <tr key={opp.symbol} style={{ 
+                                                    borderBottom: `1px solid ${COLORS.border}`,
+                                                    background: isTopOpp ? 'rgba(16, 185, 129, 0.05)' : 'transparent'
+                                                }}>
+                                                    <td style={{ padding: '16px 12px', color: COLORS.textMuted, fontSize: '14px' }}>
+                                                        {index + 1}
+                                                    </td>
+                                                    <td style={{ padding: '16px 12px' }}>
+                                                        <span style={{ 
+                                                            color: COLORS.text, 
+                                                            fontWeight: '700',
+                                                            fontSize: '15px',
+                                                            background: COLORS.background,
+                                                            padding: '6px 10px',
+                                                            borderRadius: '6px'
+                                                        }}>
+                                                            {opp.symbol}
+                                                        </span>
+                                                    </td>
+                                                    <td style={{ padding: '16px 12px', color: COLORS.hyperliquid, textAlign: 'right', fontWeight: '600', fontSize: '14px' }}>
+                                                        {formatPercent(opp.hlRate)}
+                                                        <span style={{ fontSize: '10px', color: COLORS.textMuted, display: 'block' }}>
+                                                            ({opp.hlIntervalRate?.toFixed(4)}% / 1h)
+                                                        </span>
+                                                    </td>
+                                                    <td style={{ padding: '16px 12px', color: COLORS.variational, textAlign: 'right', fontWeight: '600', fontSize: '14px' }}>
+                                                        {formatPercent(opp.varRate)}
+                                                        <span style={{ fontSize: '10px', color: COLORS.textMuted, display: 'block' }}>
+                                                            ({opp.varIntervalRate?.toFixed(4)}% / {opp.varInterval}h)
+                                                        </span>
+                                                    </td>
+                                                    <td style={{ padding: '16px 12px', color: isTopOpp ? COLORS.positive : COLORS.text, textAlign: 'right', fontWeight: '700', fontSize: '15px' }}>
+                                                        {formatPercent(opp.diffAnnualized)}
+                                                        {isTopOpp && ' 🔥'}
+                                                    </td>
+                                                    <td style={{ padding: '16px 12px', textAlign: 'center' }}>
+                                                        <span style={{
+                                                            background: isHlHigher ? 'rgba(0, 212, 170, 0.15)' : 'rgba(123, 97, 255, 0.15)',
+                                                            color: isHlHigher ? COLORS.hyperliquid : COLORS.variational,
+                                                            padding: '6px 10px',
+                                                            borderRadius: '6px',
+                                                            fontSize: '11px',
+                                                            fontWeight: '600',
+                                                            whiteSpace: 'nowrap'
+                                                        }}>
+                                                            {isHlHigher ? '⬇️ Short HL → ⬆️ Long VAR' : '⬇️ Short VAR → ⬆️ Long HL'}
+                                                        </span>
+                                                    </td>
+                                                    <td style={{ padding: '16px 12px', color: COLORS.positive, textAlign: 'right', fontWeight: '700', fontSize: '14px' }}>
+                                                        ${opp.dailyPnl.toFixed(2)}
+                                                    </td>
+                                                    <td style={{ padding: '16px 12px', textAlign: 'right', color: COLORS.textMuted, fontSize: '13px' }}>
+                                                        ${formatNumber(opp.minOI)}
+                                                    </td>
+                                                </tr>
+                                            );
+                                        })
+                                    )}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        // Portfolio Tab Component
+        function PortfolioTab({ positions, setPositions, rates, opportunities }) {
+            const addPosition = (newPosition) => {
+                const updated = [...positions, newPosition];
+                setPositions(updated);
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+            };
+            
+            const deletePosition = (id) => {
+                if (!confirm('Close this position? This will remove it from tracking.')) return;
+                const updated = positions.filter(p => p.id !== id);
+                setPositions(updated);
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+            };
+            
+            const updatePosition = (id, updates) => {
+                const updated = positions.map(p => p.id === id ? { ...p, ...updates } : p);
+                setPositions(updated);
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+            };
+            
+            // Calculate portfolio totals
+            const portfolioStats = useMemo(() => {
+                let totalSize = 0;
+                let totalDailyFunding = 0;
+                let totalFundingCollected = 0;
+                
+                positions.forEach(pos => {
+                    const hlRate = rates.hl?.[pos.symbol];
+                    const varRate = rates.var?.[pos.symbol];
+                    
+                    const hlHourlyPct = hlRate?.hourlyPercentage || 0;
+                    const varHourlyPct = varRate?.hourlyPercentage || 0;
+                    
+                    const hlFundingPerHour = pos.hlSide === 'SHORT' 
+                        ? hlHourlyPct * pos.size / 100 
+                        : -hlHourlyPct * pos.size / 100;
+                    
+                    const varFundingPerHour = pos.varSide === 'SHORT'
+                        ? varHourlyPct * pos.size / 100
+                        : -varHourlyPct * pos.size / 100;
+                    
+                    const netFundingPerDay = (hlFundingPerHour + varFundingPerHour) * 24;
+                    
+                    totalSize += pos.size;
+                    totalDailyFunding += netFundingPerDay;
+                    totalFundingCollected += pos.fundingCollected || 0;
+                    
+                    // Add estimated funding
+                    const hoursOpen = (Date.now() - pos.openedAt) / (1000 * 60 * 60);
+                    totalFundingCollected += (hlFundingPerHour + varFundingPerHour) * hoursOpen;
+                });
+                
+                return {
+                    totalSize,
+                    totalDailyFunding,
+                    totalAnnualFunding: totalDailyFunding * 365,
+                    totalFundingCollected,
+                    avgYield: totalSize > 0 ? (totalDailyFunding * 365 / totalSize * 100) : 0
+                };
+            }, [positions, rates]);
+
+            return (
+                <div>
+                    {/* Portfolio Stats */}
+                    <div style={{ 
+                        display: 'grid', 
+                        gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                        gap: '16px',
+                        marginBottom: '24px'
+                    }}>
+                        <StatsCard 
+                            title="Active Positions" 
+                            value={positions.length}
+                            subtitle="Arbitrage pairs"
+                            color={positions.length > 0 ? COLORS.positive : COLORS.textMuted}
+                        />
+                        <StatsCard 
+                            title="Total Size" 
+                            value={`$${formatNumber(portfolioStats.totalSize)}`}
+                            subtitle="Combined notional"
+                        />
+                        <StatsCard 
+                            title="Daily Funding" 
+                            value={formatCurrency(portfolioStats.totalDailyFunding)}
+                            subtitle="At current rates"
+                            color={portfolioStats.totalDailyFunding >= 0 ? COLORS.positive : COLORS.negative}
+                        />
+                        <StatsCard 
+                            title="Total Earned" 
+                            value={formatCurrency(portfolioStats.totalFundingCollected)}
+                            subtitle="Funding collected"
+                            color={portfolioStats.totalFundingCollected >= 0 ? COLORS.positive : COLORS.negative}
+                        />
+                    </div>
+                    
+                    {/* Add Position Form */}
+                    <AddPositionForm onAdd={addPosition} opportunities={opportunities} />
+                    
+                    {/* Positions List */}
+                    {positions.length === 0 ? (
+                        <div style={{
+                            background: COLORS.card,
+                            borderRadius: '12px',
+                            padding: '60px',
+                            border: `1px solid ${COLORS.border}`,
+                            textAlign: 'center'
+                        }}>
+                            <p style={{ fontSize: '48px', marginBottom: '16px' }}>📭</p>
+                            <p style={{ color: COLORS.textMuted, fontSize: '16px' }}>No positions yet</p>
+                            <p style={{ color: COLORS.textMuted, fontSize: '14px', marginTop: '8px' }}>
+                                Add your first arbitrage position above to start tracking
+                            </p>
+                        </div>
+                    ) : (
+                        <div>
+                            <h3 style={{ margin: '0 0 16px 0', fontSize: '18px', fontWeight: '600' }}>
+                                📊 Active Positions
+                            </h3>
+                            {positions.map(pos => (
+                                <PortfolioPosition
+                                    key={pos.id}
+                                    position={pos}
+                                    rates={rates}
+                                    onDelete={deletePosition}
+                                    onUpdate={updatePosition}
+                                />
+                            ))}
+                        </div>
+                    )}
+                </div>
+            );
+        }
+
+        // Main App Component
+        function App() {
+            const [activeTab, setActiveTab] = useState('opportunities');
+            const [opportunities, setOpportunities] = useState([]);
+            const [loading, setLoading] = useState(true);
+            const [error, setError] = useState(null);
+            const [threshold, setThreshold] = useState(5);
+            const [searchTerm, setSearchTerm] = useState('');
+            const [lastUpdate, setLastUpdate] = useState(null);
+            const [hlCount, setHlCount] = useState(0);
+            const [varCount, setVarCount] = useState(0);
+            const [commonCount, setCommonCount] = useState(0);
+            const [rates, setRates] = useState({ hl: {}, var: {} });
+            
+            // Load positions from localStorage
+            const [positions, setPositions] = useState(() => {
+                try {
+                    const saved = localStorage.getItem(STORAGE_KEY);
+                    return saved ? JSON.parse(saved) : [];
+                } catch {
+                    return [];
+                }
+            });
+
+            const fetchData = useCallback(async () => {
+                setLoading(true);
+                setError(null);
+                
+                try {
+                    const [hlRates, varRates] = await Promise.all([
+                        fetchHyperliquidRates(),
+                        fetchVariationalRates()
+                    ]);
+                    
+                    setHlCount(Object.keys(hlRates).length);
+                    setVarCount(Object.keys(varRates).length);
+                    setRates({ hl: hlRates, var: varRates });
+                    
+                    const hlSymbols = new Set(Object.keys(hlRates));
+                    const varSymbols = new Set(Object.keys(varRates));
+                    const common = [...hlSymbols].filter(s => varSymbols.has(s));
+                    setCommonCount(common.length);
+                    
+                    const opps = findOpportunities(hlRates, varRates, threshold);
+                    setOpportunities(opps);
+                    setLastUpdate(new Date());
+                    
+                } catch (err) {
+                    console.error('Fetch error:', err);
+                    setError(err.message);
+                } finally {
+                    setLoading(false);
+                }
+            }, [threshold]);
+
+            useEffect(() => {
+                fetchData();
+                const interval = setInterval(fetchData, 60000);
+                return () => clearInterval(interval);
+            }, [fetchData]);
+
+            const stats = useMemo(() => {
+                const opps = opportunities.filter(opp => 
+                    opp.symbol.toLowerCase().includes(searchTerm.toLowerCase())
+                );
+                return {
+                    count: opps.length,
+                    avgDiff: opps.length > 0 ? opps.reduce((sum, o) => sum + o.diffAnnualized, 0) / opps.length : 0,
+                    maxDiff: opps.length > 0 ? Math.max(...opps.map(o => o.diffAnnualized)) : 0,
+                    totalPnl: opps.reduce((sum, o) => sum + o.dailyPnl, 0)
+                };
+            }, [opportunities, searchTerm]);
+
+            return (
+                <div>
+                    {/* Header */}
+                    <header style={{ 
+                        background: COLORS.card, 
+                        borderBottom: `1px solid ${COLORS.border}`,
+                        padding: '16px 24px',
+                        position: 'sticky',
+                        top: 0,
+                        zIndex: 100
+                    }}>
+                        <div style={{ 
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            flexWrap: 'wrap',
+                            gap: '16px',
+                            maxWidth: '1600px',
+                            margin: '0 auto'
+                        }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+                                <h1 style={{ margin: 0, fontSize: '22px', fontWeight: '700' }}>
+                                    📊 Funding Rate Arbitrage
+                                </h1>
+                                <span style={{ 
+                                    background: COLORS.hyperliquid + '30',
+                                    color: COLORS.hyperliquid,
+                                    padding: '4px 12px',
+                                    borderRadius: '20px',
+                                    fontSize: '12px',
+                                    fontWeight: '500'
+                                }}>
+                                    HL ({hlCount})
+                                </span>
+                                <span style={{ color: COLORS.textMuted }}>vs</span>
+                                <span style={{ 
+                                    background: COLORS.variational + '30',
+                                    color: COLORS.variational,
+                                    padding: '4px 12px',
+                                    borderRadius: '20px',
+                                    fontSize: '12px',
+                                    fontWeight: '500'
+                                }}>
+                                    VAR ({varCount})
+                                </span>
+                            </div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+                                <span style={{ color: COLORS.textMuted, fontSize: '12px' }}>
+                                    {lastUpdate ? `Updated ${lastUpdate.toLocaleTimeString()}` : 'Loading...'}
+                                </span>
+                                <button
+                                    onClick={fetchData}
+                                    disabled={loading}
+                                    className="btn btn-primary"
+                                    style={{ opacity: loading ? 0.5 : 1 }}
+                                >
+                                    {loading ? '⏳ Loading...' : '🔄 Refresh'}
+                                </button>
+                            </div>
+                        </div>
+                        
+                        {/* Tabs */}
+                        <div style={{ maxWidth: '1600px', margin: '16px auto 0', borderTop: `1px solid ${COLORS.border}`, paddingTop: '8px' }}>
+                            <button 
+                                className={`tab-button ${activeTab === 'opportunities' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('opportunities')}
+                            >
+                                💰 Opportunities
+                            </button>
+                            <button 
+                                className={`tab-button ${activeTab === 'portfolio' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('portfolio')}
+                            >
+                                📈 Portfolio {positions.length > 0 && `(${positions.length})`}
+                            </button>
+                        </div>
+                    </header>
+
+                    <main style={{ padding: '24px', maxWidth: '1600px', margin: '0 auto' }}>
+                        {activeTab === 'opportunities' ? (
+                            <OpportunitiesTab
+                                opportunities={opportunities}
+                                loading={loading}
+                                error={error}
+                                threshold={threshold}
+                                setThreshold={setThreshold}
+                                searchTerm={searchTerm}
+                                setSearchTerm={setSearchTerm}
+                                stats={stats}
+                                fetchData={fetchData}
+                                hlCount={hlCount}
+                                varCount={varCount}
+                                commonCount={commonCount}
+                                lastUpdate={lastUpdate}
+                            />
+                        ) : (
+                            <PortfolioTab
+                                positions={positions}
+                                setPositions={setPositions}
+                                rates={rates}
+                                opportunities={opportunities}
+                            />
+                        )}
+
+                        {/* Footer */}
+                        <div style={{ marginTop: '24px', textAlign: 'center', color: COLORS.textMuted, fontSize: '12px' }}>
+                            Data refreshes automatically every 60 seconds • Positions saved locally in your browser
+                        </div>
+                    </main>
+                </div>
+            );
+        }
+
+        ReactDOM.render(<App />, document.getElementById('root'));
+    </script>
+</body>
+</html>
